@@ -1,7 +1,7 @@
 PKG_CODE="SSTnhack"
 VERSION="3.6.7"
 URL="https://www.nethack.org/download/3.6.7/nethack-367-src.tgz"
-SHA256=""
+SHA256="98cf67df6debf9668a61745aa84c09bcab362e5d33f5b944ec5155d44d2aacb2"
 
 build_nethack() {
     banner "Building: nethack ${VERSION}"
