@@ -1,0 +1,21 @@
+#!/bin/ksh
+set -e
+data=@PREFIX@/share/nethack
+if [ -z "${NETHACKDIR:-}" ]; then
+    : "${HOME:?NetHack requires a home directory}"
+    umask 077
+    NETHACKDIR="$HOME/.sunstorm-nethack"
+    mkdir -p "$NETHACKDIR/save"
+    for file in nhdat symbols license options; do
+        if [ ! -e "$NETHACKDIR/$file" ] && [ ! -h "$NETHACKDIR/$file" ]; then
+            ln -s "$data/$file" "$NETHACKDIR/$file" || test -e "$NETHACKDIR/$file"
+        fi
+    done
+    for file in perm record logfile xlogfile; do
+        if [ ! -e "$NETHACKDIR/$file" ]; then
+            (set -C; : > "$NETHACKDIR/$file") || test -f "$NETHACKDIR/$file"
+        fi
+    done
+fi
+export NETHACKDIR
+exec "$data/nethack" "$@"

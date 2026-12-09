@@ -23,6 +23,8 @@ build_nethack() {
     # Makefiles have no separate CPPFLAGS concept.
     # Run the Unix setup script to generate Makefiles from hints.
     log "  Running NetHack setup script..."
+    # Keep save compression on the packaged Solaris gzip path.
+    sed -i "s|/bin/gzip|${PREFIX}/bin/gzip|g" sys/unix/hints/linux || return 1
     sh sys/unix/setup.sh sys/unix/hints/linux
 
     local nethack_prefix="${PREFIX}"
@@ -325,66 +327,22 @@ NOOP_STUB
     grep -B 0 -A 2 "^makedefs:\|^dgn_comp:\|^lev_comp:" util/Makefile | \
         head -15 | sed 's/^/    /' || true
     log "  Building NetHack (cross-compiled)..."
-    logged_make "${LOGS}/nethack-make.log" -j1
+    # Use the same 32-bit SPARC layout as the shipped dungeon archive.
+    local recipe="${PACKAGES_DIR}/nethack"
+    sed -i -E '/^#define (VERSION_(NUMBER|FEATURES|SANITY[123])|IGNORED_FEATURES) /d' include/date.h
+    cat "$recipe/sparc-layout.h" >> include/date.h || return 1
+    logged_make "${LOGS}/nethack-make.log" -j1 || return 1
 
-    log "  Installing NetHack to staging..."
-    # `make install` may fail if it depends on dat/ generation (which
-    # requires dlb, another host utility we don't build).  Make it
-    # non-fatal and always fall through to the manual install below
-    # which explicitly copies every required file.
-    logged_make "${LOGS}/nethack-install.log" install \
-        PREFIX="${staging_destination}${nethack_prefix}" \
-        HACKDIR="${staging_destination}${nethack_hackdir}" \
-        SHELLDIR="${staging_destination}${nethack_prefix}/bin" \
-        INSTDIR="${staging_destination}${nethack_hackdir}" \
-        || log "  make install failed — using explicit manual install"
+    local game_data="${staging_destination}${nethack_hackdir}"
+    local launch="${staging_destination}${PREFIX}/bin/nethack"
+    mkdir -p "$game_data" "$(dirname "$launch")" || return 1
+    install -m 0755 src/nethack "$game_data/nethack" || return 1
+    install -m 0644 sys/unix/sysconf dat/license dat/symbols dat/options "$game_data/" || return 1
+    gzip -dc "$recipe/nhdat-sparc.gz" > "$game_data/nhdat" || return 1
+    test -s "$game_data/nhdat" || return 1
 
-    # Manual install: always run, to guarantee binary + data are staged.
-    log "  Performing manual install..."
-    mkdir -p "${staging_destination}${nethack_prefix}/bin" \
-             "${staging_destination}${nethack_hackdir}"
-
-    # Copy the nethack binary (skip if already present from make install)
-    if [ ! -f "${staging_destination}${nethack_hackdir}/nethack" ]; then
-        [ -f src/nethack ] || { log "  FATAL: src/nethack binary not built"; return 1; }
-        cp src/nethack "${staging_destination}${nethack_hackdir}/"
-    fi
-
-    # Launcher script at bin/ that execs the real binary in hackdir
-    if [ ! -f "${staging_destination}${nethack_prefix}/bin/nethack" ]; then
-        cat > "${staging_destination}${nethack_prefix}/bin/nethack" <<LAUNCHER
-#!/bin/sh
-exec ${nethack_hackdir}/nethack "\$@"
-LAUNCHER
-        chmod +x "${staging_destination}${nethack_prefix}/bin/nethack"
-    fi
-
-    # Copy sys/unix/sysconf — nethack was compiled with -DSYSCF which
-    # makes it require a HACKDIR/sysconf at startup (early open, before
-    # any menu).  Upstream's normal `make install` runs a POSTINSTALL
-    # step that does `cp -n sys/unix/sysconf $(INSTDIR)/sysconf`, but
-    # that target is short-circuited by the dlb failure above (install
-    # chain: install → dofiles → dofiles-dlb → dlb fails).  Ship it
-    # from the manual path.
-    if [ -f sys/unix/sysconf ]; then
-        cp sys/unix/sysconf "${staging_destination}${nethack_hackdir}/sysconf"
-    fi
-    # Copy every runtime file nethack needs from dat/.  The game loads
-    # these individually from HACKDIR (DLB archive not used here since
-    # we don't build the dlb host utility).  Includes:
-    #   - compiled files (data, rumors, dungeon, *.lev) pre-generated above
-    #   - text data (oracles.txt, bogusmon.txt, engrave.txt, ...)
-    #   - help files (help, cmdhelp, wizhelp, keyhelp, opthelp, hh)
-    #   - other runtime files (license, symbols, tribute, history)
-    for dat_file in dat/*; do
-        fname=$(basename "${dat_file}")
-        # Skip source files (compiled to output files of the same name
-        # or different name above) and VCS/metadata files.
-        case "${fname}" in
-            *.des|*.def|*.base|*.fal|*.tru|\.git*|GENFILES|Makefile*) continue ;;
-        esac
-        [ -f "${dat_file}" ] && cp "${dat_file}" "${staging_destination}${nethack_hackdir}/" || true
-    done
+    sed "s|@PREFIX@|${PREFIX}|g" "$recipe/nethack-launcher" > "$launch" || return 1
+    chmod 755 "$launch" || return 1
 
     pkg_staging "${PKG_CODE}" "${VERSION}" "${staging_destination}" "${PACKAGES_DIR}/nethack"
 }
